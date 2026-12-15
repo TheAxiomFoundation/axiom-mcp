@@ -50,6 +50,14 @@ const { version: packageVersion } = JSON.parse(
 const ENFORCED_NODES =
   "certified rules and parameters whose rule, input, and relation dependencies are all certified (checked transitively), plus the certified inputs and relations reachable from them";
 
+// Tool annotations. A directory listing requires `readOnlyHint` on every tool,
+// and a client uses it to decide whether a call needs the user's approval.
+// Every tool but one only reads: a calculation is computed and returned, and
+// nothing is stored. `submit_calculation_job` is the exception — the API
+// keeps its results for 24 hours.
+const READ_ONLY = { readOnlyHint: true } as const;
+const STORES_RESULTS = { readOnlyHint: false, destructiveHint: false } as const;
+
 export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
   const server = new McpServer({
     name: "axiom-mcp",
@@ -136,6 +144,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_capabilities",
     {
       title: "Get Axiom API capabilities",
+      annotations: READ_ONLY,
       description:
         "Read API version, environment, endpoints, repository status, runtime packages, and sample calculation requests."
     },
@@ -146,6 +155,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_version",
     {
       title: "Get Axiom API version",
+      annotations: READ_ONLY,
       description: "Read the API version, environment, and deployment identity."
     },
     async () => getVersion(context)
@@ -159,6 +169,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "check_health",
     {
       title: "Check API liveness",
+      annotations: READ_ONLY,
       description:
         "Check that the Axiom API is reachable and serving. Needs no API key."
     },
@@ -169,6 +180,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "check_readiness",
     {
       title: "Check API dependency readiness",
+      annotations: READ_ONLY,
       description:
         "Check whether the API's dependencies are ready to serve. Use it when calculations or rule reads fail and you need to tell an unready deployment from a bad request. Needs no API key."
     },
@@ -179,6 +191,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "list_variables",
     {
       title: "List the variables catalog",
+      annotations: READ_ONLY,
       description:
         "List every output a caller can request and every input a caller can supply, assembled from the package and mapping registries — nothing is authored. Rows carry name, kind, entity, dtype, period, jurisdiction, and legal id. This is how you resolve a variable name before a variable-addressed calculate_household call. Which package or root serves an output is deliberately absent; the calculation response's provenance carries serving identity.",
       inputSchema: {
@@ -196,6 +209,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_bundled_validation",
     {
       title: "Get the bundled validation snapshot",
+      annotations: READ_ONLY,
       description:
         "Read the comparison run and partner demand summary committed in this deployment's bundle. It is a snapshot, never live, and the same under both enforcement modes. Needs no API key."
     },
@@ -206,6 +220,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "list_certified_nodes",
     {
       title: "Read the certification ledger",
+      annotations: READ_ONLY,
       description:
         "Read the certification ledger the API serves under: the enforcement mode; the ledger's metadata (its id and vintage when the ledger is valid); its entries, paged by limit and offset; status counts (certified, validated, and encoded, with incomplete_by_declaration counted within encoded) over the nodes get_node serves, plus the pending count; and the full pending list (legal ids a closure ledger names that are not encoded yet). " +
         "Under `permissive` (the API default) the ledger labels nodes but does not limit what any tool serves. " +
@@ -222,6 +237,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_node",
     {
       title: "Get a node",
+      annotations: READ_ONLY,
       description:
         "Read one node (kind `derived`, `parameter`, `input`, or `relation`) of the compiled runtime packages' graphs by legal id, with its certification status (`certified`, `validated`, or `encoded`), its certificate (null unless the node is in a valid ledger), and, when the ledger is valid, the ledger id and vintage. " +
         "Under `permissive` (the API default) uncertified nodes are served. " +
@@ -238,6 +254,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "list_corpus_subtrees",
     {
       title: "List executable corpus subtrees",
+      annotations: READ_ONLY,
       description:
         "List every rulespec subtree in the live corpus mirror that can be executed on demand via calculate_household with `root` — no pre-registered package required.",
       inputSchema: {}
@@ -249,6 +266,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "compose_graph",
     {
       title: "Compose a dependency graph",
+      annotations: READ_ONLY,
       description:
         "Build the dependency graph for any encoded rule or file legal id by walking RuleSpec imports across the live corpus mirror.",
       inputSchema: {
@@ -262,6 +280,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_subgraph",
     {
       title: "Get a node subgraph",
+      annotations: READ_ONLY,
       description:
         "Read the dependency closure of up to 20 root node legal ids, over the nodes get_node serves, in program-graph shape. Every root must be a node get_node serves (otherwise 404 `uncertified_node`). " +
         "Under `permissive` (the API default) the closure is not filtered by certification and can include uncertified nodes. " +
@@ -278,6 +297,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_root_inputs",
     {
       title: "Get input catalog for a root",
+      annotations: READ_ONLY,
       description:
         "Read the typed input catalog for any rulespec root (file legal id, optionally with #rule) before calling calculate_household with `root`.",
       inputSchema: {
@@ -291,6 +311,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "list_runtime_artifacts",
     {
       title: "List runtime artifact identities",
+      annotations: READ_ONLY,
       description:
         "List every compiled artifact this deployment pins: release tag, corpus sha, and file sha256, for pinning and replay.",
       inputSchema: {}
@@ -302,6 +323,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "list_programs",
     {
       title: "List programs",
+      annotations: READ_ONLY,
       description:
         "List programs discoverable in the configured Axiom rule index, including those without an executable runtime package."
     },
@@ -312,6 +334,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "search_rules",
     {
       title: "Search Axiom rules",
+      annotations: READ_ONLY,
       description:
         "Search encoded and source-linked rules. Use jurisdiction/program filters when the user names a location or benefit program.",
       inputSchema: {
@@ -328,6 +351,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_rule",
     {
       title: "Get an Axiom rule",
+      annotations: READ_ONLY,
       description:
         "Read one rule by stable rule id or citation path, including summary, symbols, provenance, dependencies, and dependents. `as_of` (YYYY-MM-DD or YYYY-MM) narrows `rule.versions` to the versions in force on that date and adds a `coverage` block; the rest of the record has no version axis and is served at HEAD either way.",
       inputSchema: {
@@ -342,6 +366,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_rule_versions",
     {
       title: "Get a rule's version history",
+      annotations: READ_ONLY,
       description:
         "Read every (symbol, version) pair the rule's RuleSpec module retained, with each version's valid-time window, citation, and formula or values. `symbol` restricts the list to one RuleSpec rule name inside the module; `as_of` (YYYY-MM-DD or YYYY-MM) returns only the versions in force on that date, at most one per symbol. Read `coverage` before concluding anything from a gap: a symbol with one version has no retained history, which is not evidence that the rule never changed.",
       inputSchema: {
@@ -357,6 +382,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_rule_sources",
     {
       title: "Get rule sources",
+      annotations: READ_ONLY,
       description: "Read source and provenance references for one rule.",
       inputSchema: {
         rule_id: z.string().min(1)
@@ -369,6 +395,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_rule_dependencies",
     {
       title: "Get rule dependency graph",
+      annotations: READ_ONLY,
       description: "Read upstream dependencies and downstream dependents for one rule.",
       inputSchema: {
         rule_id: z.string().min(1)
@@ -381,6 +408,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "list_runtime_packages",
     {
       title: "List executable runtime packages",
+      annotations: READ_ONLY,
       description:
         "List programs executable by the configured Axiom calculation runtime."
     },
@@ -391,6 +419,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_runtime_package",
     {
       title: "Get runtime package detail",
+      annotations: READ_ONLY,
       description:
         "Read executable package inputs, outputs, aliases, and sample request for a program.",
       inputSchema: {
@@ -405,6 +434,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_package_graph",
     {
       title: "Get a package's rule graph",
+      annotations: READ_ONLY,
       description:
         "Read one executable package's rules, inputs, relations, and terminal outputs as a directed acyclic graph derived from the compiled artifact, with certificates and certification statuses stamped on. Use it to explain how a program's outputs are computed. " +
         "Under `permissive` (the API default) the graph is the dependency closure of the package's graph roots — its default outputs when it declares none — uncertified rules included. " +
@@ -421,6 +451,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "list_parity_cases",
     {
       title: "List parity cases",
+      annotations: READ_ONLY,
       description:
         "List canonical Axiom runtime parity cases, expected outputs, trace variables, notes, external comparison metadata, and calculation requests."
     },
@@ -431,6 +462,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "run_parity_cases",
     {
       title: "Run parity cases",
+      annotations: READ_ONLY,
       description:
         "Run canonical Axiom runtime parity cases and return variable-level differences, trace outputs, and calculation trace."
     },
@@ -476,6 +508,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "calculate_household",
     {
       title: "Calculate a household",
+      annotations: READ_ONLY,
       description:
         "Run a calculation in one of three addressing modes, which the API picks from the body's shape. " +
         "Variable-addressed: send `variables` with no program_id and no root, plus what you know — `period` (YYYY or YYYY-MM), `state` (two letters) or `jurisdiction` (`us-xx`, send one spelling or the other), `people` keyed by your own ids, and either `unit` for a single unit or entity groups such as `spm_units` and `tax_units` keyed by your own unit ids, each with `members` and that unit's facts. Resolve variable names with the variables catalog; unsupported ones come back in `unsupported[]` rather than failing. " +
@@ -491,6 +524,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "calculate_household_compat",
     {
       title: "Calculate a household (PolicyEngine wire format)",
+      annotations: READ_ONLY,
       description:
         "PolicyEngine household-API compatible calculation: accepts the PE v1 household body for a country_id and mirrors PE's response envelope, with an `axiom` sidecar reporting which variables Axiom computed.",
       inputSchema: {
@@ -505,6 +539,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "calculate_batch",
     {
       title: "Calculate a batch of households",
+      annotations: READ_ONLY,
       description:
         "Run up to 25 calculations in one synchronous request. Results return positionally: results[i] corresponds to requests[i], each independently ok or error.",
       inputSchema: {
@@ -518,6 +553,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "submit_calculation_job",
     {
       title: "Submit an async calculation job",
+      annotations: STORES_RESULTS,
       description:
         "Submit up to 50 calculations as a detached async job. Returns a job id to poll with get_calculation_job; results are retained for 24 hours and visible only to the submitting API key.",
       inputSchema: {
@@ -531,6 +567,7 @@ export function createAxiomMcpServer(client: AxiomApiClient): McpServer {
     "get_calculation_job",
     {
       title: "Poll a calculation job",
+      annotations: READ_ONLY,
       description:
         "Read the status, progress, and results of a calculation job submitted with submit_calculation_job.",
       inputSchema: {
