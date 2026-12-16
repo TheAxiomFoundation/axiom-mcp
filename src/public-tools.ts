@@ -19,6 +19,44 @@ import type { ToolResult } from "./tool-handlers.js";
 export interface PublicToolContext {
   client: AxiomApiClient;
   coverage: readonly CoverageEntry[];
+  /** Shared across requests when the deployment supplies one. */
+  catalogCache?: CatalogCache;
+}
+
+export const CATALOG_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * Keeps each state's facts catalog for a few minutes.
+ *
+ * An estimate reads the catalog and then calculates, so without this every
+ * estimate costs two API calls. The catalog is public reference data, the
+ * same for every caller; nothing about a household is ever held here. Only
+ * successful reads are kept, so a failed read is tried again next time.
+ */
+export class CatalogCache {
+  private readonly entries = new Map<string, { at: number; catalog: Catalog }>();
+
+  constructor(
+    private readonly ttlMs: number = CATALOG_TTL_MS,
+    private readonly now: () => number = Date.now
+  ) {}
+
+  get(jurisdiction: string): Catalog | undefined {
+    const entry = this.entries.get(jurisdiction);
+    if (!entry) return undefined;
+    if (this.now() - entry.at >= this.ttlMs) {
+      this.entries.delete(jurisdiction);
+      return undefined;
+    }
+    return entry.catalog;
+  }
+
+  set(jurisdiction: string, catalog: Catalog): void {
+    // The request id names the read that filled the cache, not the request
+    // being answered from it.
+    const { request_id: _requestId, ...meta } = catalog.meta;
+    this.entries.set(jurisdiction, { at: this.now(), catalog: { rows: catalog.rows, meta } });
+  }
 }
 
 export const DISCLAIMER =
@@ -74,7 +112,7 @@ export async function checkCoverage(
       covered
     });
   }
-  const catalog = await inputCatalog(context.client, jurisdiction);
+  const catalog = await inputCatalog(context, jurisdiction);
   const mustAsk = new Set(entries.flatMap((entry) => entry.must_ask));
   const facts = describeFacts(catalog.rows, mustAsk);
   return answer({
@@ -289,7 +327,7 @@ async function prepare(context: PublicToolContext, input: HouseholdInput): Promi
     };
   }
 
-  const catalog = await inputCatalog(context.client, jurisdiction);
+  const catalog = await inputCatalog(context, jurisdiction);
   const supplied = suppliedFactNames(input);
   const missing: Array<Record<string, unknown>> = [];
   if (!/^\d{4}-\d{2}$/.test(input.month ?? "")) {
@@ -455,16 +493,24 @@ function factDetail(row: Record<string, unknown>) {
   };
 }
 
-interface Catalog {
+export interface Catalog {
   rows: Record<string, unknown>[];
   meta: Record<string, unknown>;
   error?: string;
 }
 
-async function inputCatalog(client: AxiomApiClient, jurisdiction: string): Promise<Catalog> {
+async function inputCatalog(context: PublicToolContext, jurisdiction: string): Promise<Catalog> {
+  const cached = context.catalogCache?.get(jurisdiction);
+  if (cached) return cached;
   try {
-    const response = await client.listVariables({ jurisdiction, kind: "input", limit: 500 });
-    return { rows: rowsOf(dataOf(response).variables), meta: metaOf(response) };
+    const response = await context.client.listVariables({
+      jurisdiction,
+      kind: "input",
+      limit: 500
+    });
+    const catalog = { rows: rowsOf(dataOf(response).variables), meta: metaOf(response) };
+    context.catalogCache?.set(jurisdiction, catalog);
+    return catalog;
   } catch (error) {
     // The catalog describes facts; it does not decide the answer. A failed
     // read leaves the descriptions out and says so.

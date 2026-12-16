@@ -17,6 +17,7 @@ import { z } from "zod";
 import type { AxiomApiClient } from "./axiom-client.js";
 import type { CoverageEntry } from "./public-coverage.js";
 import {
+  type CatalogCache,
   checkCoverage,
   estimateBenefits,
   explainCalculation,
@@ -64,6 +65,8 @@ const householdShape = {
 
 export interface PublicServerOptions {
   coverage: readonly CoverageEntry[];
+  /** Pass one cache to every server a deployment builds, so requests share it. */
+  catalogCache?: CatalogCache;
 }
 
 export function createAxiomPublicServer(
@@ -71,7 +74,11 @@ export function createAxiomPublicServer(
   options: PublicServerOptions
 ): McpServer {
   const server = new McpServer({ name: "axiom", version: packageVersion });
-  const context = { client, coverage: options.coverage };
+  const context = {
+    client,
+    coverage: options.coverage,
+    catalogCache: options.catalogCache
+  };
 
   server.registerTool(
     "check_coverage",

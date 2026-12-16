@@ -29,8 +29,10 @@ It has no resources and no prompts, because some clients surface tools only.
 - **Give a number while a deciding fact is missing.** `estimate_benefits`
   returns `needs_facts` and the questions to ask. A fact that is truly zero
   must be sent as `0`.
-- **Keep anything.** Each request gets its own server, there is no session,
-  and no request is logged.
+- **Keep anything about a household.** Each request gets its own server,
+  there is no session, and no request is logged. The one thing held between
+  requests is each state's facts catalog, for five minutes: public reference
+  data, the same for every caller.
 
 ## Result statuses
 

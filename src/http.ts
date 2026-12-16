@@ -10,6 +10,7 @@ import { configFromEnv, publicConfigFromEnv } from "./config.js";
 import { createHttpServer, MCP_PATH } from "./http-server.js";
 import { loadCoverageFile } from "./public-coverage.js";
 import { createAxiomPublicServer } from "./public-server.js";
+import { CatalogCache } from "./public-tools.js";
 
 function main() {
   const config = configFromEnv();
@@ -20,7 +21,11 @@ function main() {
     apiKey: config.apiKey,
     timeoutMs: config.timeoutMs
   });
-  const server = createHttpServer(() => createAxiomPublicServer(client, { coverage }));
+  // One cache for the process: each request builds its own server.
+  const catalogCache = new CatalogCache();
+  const server = createHttpServer(() =>
+    createAxiomPublicServer(client, { coverage, catalogCache })
+  );
   server.listen(publicConfig.port, publicConfig.host, () => {
     // Start-up facts only; no request is ever logged.
     console.error(

@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
@@ -9,7 +10,12 @@ import {
   toJurisdiction
 } from "../src/public-coverage.js";
 import { createAxiomPublicServer } from "../src/public-server.js";
-import { assumedFacts, collectSteps, type Step } from "../src/public-tools.js";
+import {
+  assumedFacts,
+  CatalogCache,
+  collectSteps,
+  type Step
+} from "../src/public-tools.js";
 
 const COVERAGE = parseCoverage([
   {
@@ -36,7 +42,8 @@ interface Call {
 
 async function connect(
   coverage = COVERAGE,
-  respond?: (path: string, body: unknown) => Response | undefined
+  respond?: (path: string, body: unknown) => Response | undefined,
+  catalogCache?: CatalogCache
 ) {
   const calls: Call[] = [];
   const apiClient = new AxiomApiClient({
@@ -146,7 +153,7 @@ async function connect(
       return Response.json({ status: "ok", data: {}, meta });
     }
   });
-  const server = createAxiomPublicServer(apiClient, { coverage });
+  const server = createAxiomPublicServer(apiClient, { coverage, catalogCache });
   const client = new Client({ name: "test-client", version: "0.1.0" });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
@@ -441,6 +448,53 @@ describe("public profile", () => {
   });
 });
 
+describe("facts catalog cache", () => {
+  it("reads the catalog once for several estimates, and again when it expires", async () => {
+    let now = 0;
+    const cache = new CatalogCache(1000, () => now);
+    const { call, calls, close } = await connect(COVERAGE, undefined, cache);
+    const catalogReads = () => calls.filter((entry) => entry.path.startsWith("/v1/variables")).length;
+    try {
+      await call("estimate_benefits", HOUSEHOLD);
+      await call("estimate_benefits", HOUSEHOLD);
+      const coverage = await call("check_coverage", { state: "CO" });
+      expect(catalogReads()).toBe(1);
+      // A cached catalog does not pass off an old request id as this one's.
+      expect(coverage.data.rules.request_id).toBeUndefined();
+      expect(coverage.data.rules.api_version).toBe("0.1.0");
+      now = 1000;
+      await call("estimate_benefits", HOUSEHOLD);
+      expect(catalogReads()).toBe(2);
+    } finally {
+      await close();
+    }
+  });
+
+  it("does not keep a failed read", async () => {
+    let fail = true;
+    const cache = new CatalogCache();
+    const { call, calls, close } = await connect(
+      COVERAGE,
+      (path) =>
+        fail && path.startsWith("/v1/variables")
+          ? Response.json({ status: "error", error: {} }, { status: 500 })
+          : undefined,
+      cache
+    );
+    try {
+      const first = await call("check_coverage", { state: "CO" });
+      expect(first.data.catalog_error).toBeTruthy();
+      fail = false;
+      const second = await call("check_coverage", { state: "CO" });
+      expect(second.data.catalog_error).toBeUndefined();
+      expect(second.data.facts_optional.length).toBeGreaterThan(0);
+      expect(calls.filter((entry) => entry.path.startsWith("/v1/variables"))).toHaveLength(2);
+    } finally {
+      await close();
+    }
+  });
+});
+
 describe("public coverage", () => {
   it("reads every spelling of a state", () => {
     expect(toJurisdiction("CO")).toBe("us-co");
@@ -467,7 +521,7 @@ describe("public coverage", () => {
   });
   it("loads the example coverage file the docs point at", () => {
     const entries = loadCoverageFile(
-      new URL("../examples/coverage.example.json", import.meta.url).pathname
+      fileURLToPath(new URL("../examples/coverage.example.json", import.meta.url))
     );
     expect(entries).toHaveLength(1);
     expect(entries[0]?.must_ask.length).toBeGreaterThan(0);
