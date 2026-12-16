@@ -47,6 +47,12 @@ export interface CliDriverOptions {
   readonly apiKey: string;
   readonly timeoutMs?: string;
   readonly model?: string;
+  /**
+   * Axiom tools to withhold from the model, by the server's own names. The
+   * CLI drops a disallowed tool from what it offers, so the model sees a
+   * smaller server rather than a tool it is refused.
+   */
+  readonly disallowedTools?: readonly string[];
 }
 
 export function createCliDriver(options: CliDriverOptions): PromptDriver {
@@ -80,6 +86,14 @@ export function createCliDriver(options: CliDriverOptions): PromptDriver {
         "",
         "--allowedTools",
         `mcp__${MCP_SERVER_NAME}`,
+        ...(options.disallowedTools && options.disallowedTools.length > 0
+          ? [
+              "--disallowedTools",
+              options.disallowedTools
+                .map((tool) => `mcp__${MCP_SERVER_NAME}__${tool}`)
+                .join(",")
+            ]
+          : []),
         // Nothing is watching to answer a permission prompt, so anything
         // that would ask is denied and reported rather than left to hang.
         "--permission-prompts",
