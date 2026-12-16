@@ -55,6 +55,20 @@ async function connect(
       const custom = respond?.(path, body);
       if (custom) return custom;
       const meta = { request_id: "req-1", api_version: "0.1.0", environment: "local" };
+      if (path.startsWith("/v1/variables") && path.includes("kind=output")) {
+        return Response.json({
+          status: "ok",
+          data: {
+            total: 2,
+            offset: 0,
+            variables: [
+              { name: "snap_benefit_amount", kind: "output", legal_id: "us-co/snap/benefit" },
+              { name: "snap_eligible", kind: "output", legal_id: null }
+            ]
+          },
+          meta
+        });
+      }
       if (path.startsWith("/v1/variables")) {
         return Response.json({ status: "ok", data: { total: 4, offset: 0, variables: CATALOG }, meta });
       }
@@ -304,6 +318,10 @@ describe("public profile", () => {
       expect(data.not_used).toHaveLength(1);
       expect(data.next_step.agencies[0].name).toBe("Colorado Department of Human Services");
       expect(data.rules.served_by).toEqual([{ kind: "package", program_id: "co-snap" }]);
+      expect(data.rules.as_of).toBe("2026-12");
+      expect(data.citations).toEqual([
+        { program: "snap", variable: "snap_benefit_amount", rule_id: "us-co/snap/benefit" }
+      ]);
       expect(data.disclaimer).toMatch(/estimate/);
 
       const sent = calls.find((entry) => entry.path === "/v1/calculate")?.body;
@@ -436,6 +454,8 @@ describe("public profile", () => {
       const { data } = await call("estimate_benefits", HOUSEHOLD);
       expect(data.status).toBe("estimate");
       expect(data.assumed.defaults.count).toBe(0);
+      // No catalog, no citation: none is made up.
+      expect(data.citations).toEqual([]);
       const coverage = await call("check_coverage", { state: "CO" });
       // The must-ask fact is listed even with no catalog row to describe it.
       expect(coverage.data.facts_needed).toEqual([
@@ -453,12 +473,14 @@ describe("facts catalog cache", () => {
     let now = 0;
     const cache = new CatalogCache(1000, () => now);
     const { call, calls, close } = await connect(COVERAGE, undefined, cache);
-    const catalogReads = () => calls.filter((entry) => entry.path.startsWith("/v1/variables")).length;
+    const catalogReads = () => calls.filter((entry) => entry.path.includes("kind=input")).length;
+    const citationReads = () => calls.filter((entry) => entry.path.includes("kind=output")).length;
     try {
       await call("estimate_benefits", HOUSEHOLD);
       await call("estimate_benefits", HOUSEHOLD);
       const coverage = await call("check_coverage", { state: "CO" });
       expect(catalogReads()).toBe(1);
+      expect(citationReads()).toBe(1);
       // A cached catalog does not pass off an old request id as this one's.
       expect(coverage.data.rules.request_id).toBeUndefined();
       expect(coverage.data.rules.api_version).toBe("0.1.0");

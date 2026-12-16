@@ -43,7 +43,7 @@ Every answer carries `status`:
 | `coverage`, `supported` | What is covered, and the facts for a state |
 | `not_supported` | Outside the coverage file |
 | `needs_facts` | A deciding fact is missing; no number |
-| `estimate` | Amounts, `assumed`, `not_used`, `not_computed`, `next_step`, `disclaimer` |
+| `estimate` | Amounts, `assumed`, `not_used`, `not_computed`, `rules` (version and the month they are as of), `citations`, `next_step`, `disclaimer` |
 | `explanation` | Steps per output |
 | `rules`, `rule` | Search results, or one rule |
 | `invalid_request`, `error` | The request was malformed, or the API failed; no number |
