@@ -39,7 +39,31 @@ const coverage: CoverageEntry[] = Object.entries(HOUSEHOLDS).map(([state, unit])
   must_ask: Object.keys(unit)
 }));
 
-const server = createAxiomPublicServer(new AxiomApiClient({ baseUrl, apiKey }), {
+const api = new AxiomApiClient({ baseUrl, apiKey });
+
+// The catalog as the API sends it, before this profile reads it: when a
+// facts list comes back empty, this says whether the API sent none or the
+// profile dropped them.
+for (const query of [
+  { jurisdiction: "us-ny", kind: "input", limit: 3 },
+  { jurisdiction: "us-ny", kind: "output", limit: 3 },
+  { jurisdiction: "us-ny", limit: 3 },
+  { kind: "input", limit: 3 },
+  { q: "shelter_costs", limit: 5 }
+]) {
+  try {
+    const raw = (await api.listVariables(query)) as { data?: Record<string, unknown> };
+    const rows = Array.isArray(raw.data?.variables) ? raw.data.variables : [];
+    console.log(
+      `\n-- GET /v1/variables ${JSON.stringify(query)}: total ${String(raw.data?.total)}, ${rows.length} row(s)`
+    );
+    console.log(JSON.stringify(rows).slice(0, 1200));
+  } catch (error) {
+    console.log(`\n-- GET /v1/variables ${JSON.stringify(query)} failed: ${String(error)}`);
+  }
+}
+
+const server = createAxiomPublicServer(api, {
   coverage,
   catalogCache: new CatalogCache()
 });
