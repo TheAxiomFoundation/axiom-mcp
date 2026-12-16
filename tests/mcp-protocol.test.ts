@@ -311,6 +311,41 @@ describe("Axiom MCP server protocol", () => {
     }
   });
 
+  it("labels every tool read-only except the one that stores results", async () => {
+    // A directory listing requires `readOnlyHint` on every tool, and a client
+    // reads it to decide whether a call needs approval. A tool added without
+    // the label fails here rather than at submission.
+    const apiClient = new AxiomApiClient({
+      baseUrl: "https://api.example.test",
+      fetchImpl: async () => Response.json({ status: "ok", data: {}, meta: {} })
+    });
+    const server = createAxiomMcpServer(apiClient);
+    const client = new Client({ name: "test-client", version: "0.1.0" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.length).toBeGreaterThan(0);
+      for (const tool of tools) {
+        expect(tool.title, `${tool.name} needs a title`).toBeTruthy();
+        expect(
+          typeof tool.annotations?.readOnlyHint,
+          `${tool.name} needs readOnlyHint`
+        ).toBe("boolean");
+      }
+      const writers = tools
+        .filter((tool) => tool.annotations?.readOnlyHint === false)
+        .map((tool) => tool.name);
+      // The API keeps a submitted job's results for 24 hours.
+      expect(writers).toEqual(["submit_calculation_job"]);
+      const submit = tools.find((tool) => tool.name === "submit_calculation_job");
+      expect(submit?.annotations?.destructiveHint).toBe(false);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it("carries API error detail in resource read failures", async () => {
     const apiClient = new AxiomApiClient({
       baseUrl: "https://api.example.test",
