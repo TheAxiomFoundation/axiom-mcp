@@ -129,6 +129,15 @@ export async function checkCoverage(
     facts_needed: facts.listed.filter((fact) => fact.required),
     facts_optional: facts.listed.filter((fact) => !fact.required),
     ...(facts.more > 0 ? { facts_not_listed: facts.more } : {}),
+    // Today the API files every input under `us`, not under the state that
+    // reads it, so a state's own list comes back empty. Saying so beats an
+    // empty list that reads as "there is nothing else to ask".
+    ...(catalog.rows.length === 0 && !catalog.error
+      ? {
+          facts_note:
+            "Only the facts that must be asked are listed. The rules read more facts than these, and the list of them is not available for this state yet."
+        }
+      : {}),
     ...(catalog.error ? { catalog_error: catalog.error } : {}),
     rules: rulesStamp(catalog.meta)
   });
@@ -432,7 +441,7 @@ export function assumedFacts(
       facts: names.slice(0, FACT_LIST_LIMIT),
       note:
         catalogRows.length === 0
-          ? "The list of facts for this state could not be read, so which facts took a default is not known. Say so in the answer."
+          ? "The API lists no facts for this state, so which facts took a default is not known. Say in the answer that facts not asked about were assumed."
           : names.length === 0
             ? "Every fact the rules can read was supplied."
             : "These facts were not supplied, so the rule package's default stood in for each. Say so in the answer, and ask about any that could apply to this household."
