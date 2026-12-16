@@ -90,3 +90,22 @@ The endpoint is `POST /mcp` (Streamable HTTP, stateless, JSON responses).
 - A limit on which clients may connect.
 - Rule version and date in each answer beyond the API version.
 - A deployment. Nothing here is hosted.
+
+## Found by the first run against the API (2026-12-16)
+
+`npm run smoke:public` calls the four tools against the real API. Its first
+runs found:
+
+- **The API files every input fact under `us`.** `GET /v1/variables` with a
+  state and `kind=input` returns nothing, so a state's optional facts and the
+  list of what an estimate assumed are both empty. The profile says so in
+  `facts_note` and in `assumed.defaults.note` rather than showing an empty
+  list. Until the API can say which facts a state reads, or reports
+  `defaulted_inputs[]`, the `must_ask` list is the only gate.
+- **A legal id is not a rule id.** An estimate's `citations` carry the
+  `legal_id` of each output. `GET /v1/rules/{id}` does not resolve it, so
+  `look_up_rule` cannot yet open the rule behind a citation; search by words
+  works.
+- Estimates, the `needs_facts` gate, explanations, rule search and rule
+  reads answered in the shapes the tests assume.
+
