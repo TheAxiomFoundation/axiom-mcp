@@ -178,9 +178,6 @@ export async function estimateBenefits(
       served_by: servedBy(computed)
     },
     citations,
-    ...(citations.length > 0
-      ? { citations_note: "Pass a rule_id to look_up_rule for the rule's text and sources." }
-      : {}),
     next_step: nextStep(entries),
     disclaimer: DISCLAIMER
   });
@@ -423,7 +420,7 @@ export function assumedFacts(
   const names = [
     ...new Set(
       catalogRows
-        .filter((row) => row.alias_for === undefined)
+        .filter(isNotAlias)
         .map((row) => String(row.name))
         .filter((name) => !supplied.has(name))
     )
@@ -434,9 +431,11 @@ export function assumedFacts(
       count: names.length,
       facts: names.slice(0, FACT_LIST_LIMIT),
       note:
-        names.length === 0
-          ? "Every fact the rules can read was supplied."
-          : "These facts were not supplied, so the rule package's default stood in for each. Say so in the answer, and ask about any that could apply to this household."
+        catalogRows.length === 0
+          ? "The list of facts for this state could not be read, so which facts took a default is not known. Say so in the answer."
+          : names.length === 0
+            ? "Every fact the rules can read was supplied."
+            : "These facts were not supplied, so the rule package's default stood in for each. Say so in the answer, and ask about any that could apply to this household."
     }
   };
 }
@@ -481,7 +480,7 @@ function countNodes(node: Record<string, unknown>): number {
 
 function describeFacts(rows: readonly Record<string, unknown>[], mustAsk: ReadonlySet<string>) {
   const described = rows
-    .filter((row) => row.alias_for === undefined)
+    .filter(isNotAlias)
     .map((row) => ({
       name: String(row.name),
       required: mustAsk.has(String(row.name)),
@@ -495,6 +494,14 @@ function describeFacts(rows: readonly Record<string, unknown>[], mustAsk: Readon
     .map((name) => ({ name, required: true }));
   const all = [...unlisted, ...described];
   return { listed: all.slice(0, FACT_LIST_LIMIT), more: Math.max(0, all.length - FACT_LIST_LIMIT) };
+}
+
+/**
+ * The API sends `alias_for: null` on a fact that is not an alias. Reading
+ * only `undefined` as "not an alias" dropped every fact from the list.
+ */
+function isNotAlias(row: Record<string, unknown>): boolean {
+  return row.alias_for === undefined || row.alias_for === null;
 }
 
 function factDetail(row: Record<string, unknown>) {
@@ -540,7 +547,7 @@ async function citationsFor(
   return computed.flatMap((row) => {
     const legalId = typeof row.variable === "string" ? legalIds.get(row.variable) : undefined;
     return legalId
-      ? [{ program: programOf(entries, row.variable), variable: row.variable, rule_id: legalId }]
+      ? [{ program: programOf(entries, row.variable), variable: row.variable, legal_id: legalId }]
       : [];
   });
 }

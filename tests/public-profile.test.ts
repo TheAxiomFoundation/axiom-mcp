@@ -29,9 +29,9 @@ const COVERAGE = parseCoverage([
 ]);
 
 const CATALOG = [
-  { name: "snap_gross_monthly_income", kind: "input", entity: "spm_unit", dtype: "Money", period: "Month", jurisdiction: "us-co" },
-  { name: "shelter_costs", kind: "input", entity: "spm_unit", dtype: "Money", period: "Month", jurisdiction: "us-co" },
-  { name: "age", kind: "input", entity: "person", dtype: "Integer", period: "Month", jurisdiction: "us-co" },
+  { name: "snap_gross_monthly_income", kind: "input", entity: "spm_unit", dtype: "Money", period: "Month", jurisdiction: "us-co", alias_for: null },
+  { name: "shelter_costs", kind: "input", entity: "spm_unit", dtype: "Money", period: "Month", jurisdiction: "us-co", alias_for: null },
+  { name: "age", kind: "input", entity: "person", dtype: "Integer", period: "Month", jurisdiction: "us-co", alias_for: null },
   { name: "rent", kind: "input", jurisdiction: "us-co", alias_for: "shelter_costs" }
 ];
 
@@ -320,7 +320,7 @@ describe("public profile", () => {
       expect(data.rules.served_by).toEqual([{ kind: "package", program_id: "co-snap" }]);
       expect(data.rules.as_of).toBe("2026-12");
       expect(data.citations).toEqual([
-        { program: "snap", variable: "snap_benefit_amount", rule_id: "us-co/snap/benefit" }
+        { program: "snap", variable: "snap_benefit_amount", legal_id: "us-co/snap/benefit" }
       ]);
       expect(data.disclaimer).toMatch(/estimate/);
 
@@ -454,6 +454,8 @@ describe("public profile", () => {
       const { data } = await call("estimate_benefits", HOUSEHOLD);
       expect(data.status).toBe("estimate");
       expect(data.assumed.defaults.count).toBe(0);
+      // With no catalog the answer must not claim that nothing was assumed.
+      expect(data.assumed.defaults.note).toMatch(/not known/);
       // No catalog, no citation: none is made up.
       expect(data.citations).toEqual([]);
       const coverage = await call("check_coverage", { state: "CO" });
