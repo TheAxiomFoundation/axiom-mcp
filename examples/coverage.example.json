@@ -1,0 +1,12 @@
+[
+  {
+    "jurisdiction": "us-co",
+    "program": "snap",
+    "program_name": "SNAP (food assistance)",
+    "outputs": ["snap_benefit_amount"],
+    "must_ask": ["snap_gross_monthly_income"],
+    "agency": {
+      "name": "Colorado Department of Human Services"
+    }
+  }
+]
