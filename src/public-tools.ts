@@ -41,6 +41,7 @@ export class CatalogCache {
     private readonly now: () => number = Date.now
   ) {}
 
+  /** `key` names one catalog: a kind and a jurisdiction. */
   get(jurisdiction: string): Catalog | undefined {
     const entry = this.entries.get(jurisdiction);
     if (!entry) return undefined;
@@ -152,6 +153,10 @@ export async function estimateBenefits(
   }
   const data = dataOf(response);
   const computed = rowsOf(data.computed);
+  const citations = await citationsFor(context, jurisdiction, entries, computed);
+  // One shape for every estimate, in the order a person needs it: the
+  // amounts, what was assumed, which rules and as of when, where they come
+  // from in law, and what to do next.
   return answer({
     status: "estimate",
     state: stateCode(jurisdiction),
@@ -166,7 +171,16 @@ export async function estimateBenefits(
     not_used: rowsOf(data.ignored_inputs),
     not_computed: rowsOf(data.unsupported),
     warnings: Array.isArray(data.warnings) ? data.warnings : [],
-    rules: { ...rulesStamp(metaOf(response)), served_by: servedBy(computed) },
+    rules: {
+      // The rules in force for the month asked about, not for today.
+      as_of: input.month,
+      ...rulesStamp(metaOf(response)),
+      served_by: servedBy(computed)
+    },
+    citations,
+    ...(citations.length > 0
+      ? { citations_note: "Pass a rule_id to look_up_rule for the rule's text and sources." }
+      : {}),
     next_step: nextStep(entries),
     disclaimer: DISCLAIMER
   });
@@ -499,17 +513,50 @@ export interface Catalog {
   error?: string;
 }
 
-async function inputCatalog(context: PublicToolContext, jurisdiction: string): Promise<Catalog> {
-  const cached = context.catalogCache?.get(jurisdiction);
+function inputCatalog(context: PublicToolContext, jurisdiction: string): Promise<Catalog> {
+  return readCatalog(context, jurisdiction, "input");
+}
+
+/**
+ * Where each amount comes from in law: the legal id of each output computed.
+ *
+ * Read from the catalog of outputs, which is cached like the facts catalog,
+ * so a citation costs no API call on most estimates. An output with no legal
+ * id in the catalog gets no citation; nothing is made up to fill the gap.
+ */
+async function citationsFor(
+  context: PublicToolContext,
+  jurisdiction: string,
+  entries: readonly CoverageEntry[],
+  computed: readonly Record<string, unknown>[]
+) {
+  const catalog = await readCatalog(context, jurisdiction, "output");
+  const legalIds = new Map<string, string>();
+  for (const row of catalog.rows) {
+    if (typeof row.name === "string" && typeof row.legal_id === "string" && row.legal_id) {
+      legalIds.set(row.name, row.legal_id);
+    }
+  }
+  return computed.flatMap((row) => {
+    const legalId = typeof row.variable === "string" ? legalIds.get(row.variable) : undefined;
+    return legalId
+      ? [{ program: programOf(entries, row.variable), variable: row.variable, rule_id: legalId }]
+      : [];
+  });
+}
+
+async function readCatalog(
+  context: PublicToolContext,
+  jurisdiction: string,
+  kind: "input" | "output"
+): Promise<Catalog> {
+  const key = `${kind}:${jurisdiction}`;
+  const cached = context.catalogCache?.get(key);
   if (cached) return cached;
   try {
-    const response = await context.client.listVariables({
-      jurisdiction,
-      kind: "input",
-      limit: 500
-    });
+    const response = await context.client.listVariables({ jurisdiction, kind, limit: 500 });
     const catalog = { rows: rowsOf(dataOf(response).variables), meta: metaOf(response) };
-    context.catalogCache?.set(jurisdiction, catalog);
+    context.catalogCache?.set(key, catalog);
     return catalog;
   } catch (error) {
     // The catalog describes facts; it does not decide the answer. A failed
