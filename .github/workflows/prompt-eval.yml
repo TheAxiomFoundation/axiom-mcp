@@ -4,6 +4,20 @@ name: Prompt Eval
 # the 30-minute live smoke. Once a day, and on demand.
 on:
   workflow_dispatch:
+    inputs:
+      suite:
+        description: "prompts: the published prompts. toolsets: plain questions against several tool sets. public-smoke: the public profile's four tools against the API, no model."
+        type: choice
+        default: prompts
+        options: [prompts, toolsets, public-smoke]
+      arms:
+        description: "For toolsets: the arms to run, comma separated. Empty runs every arm."
+        type: string
+        default: ""
+      repeats:
+        description: "For toolsets: how many times each question runs in each arm."
+        type: string
+        default: "1"
   schedule:
     - cron: "19 6 * * *"
 
@@ -55,10 +69,31 @@ jobs:
       # the harness change under the eval between one run and the next. Bump it
       # deliberately, after checking the tool list a run is offered.
       - name: Install the Claude Code CLI
-        if: steps.config.outputs.driver == 'cli'
+        if: steps.config.outputs.driver == 'cli' && inputs.suite != 'public-smoke'
         run: npm install -g @anthropic-ai/claude-code@2.1.311
 
+      # No model: it calls the four tools directly, so it is the first thing
+      # to run when the public profile changes.
+      - name: Smoke the public profile against the API
+        if: inputs.suite == 'public-smoke'
+        env:
+          AXIOM_API_BASE_URL: ${{ vars.AXIOM_API_BASE_URL }}
+          AXIOM_API_KEY: ${{ secrets.AXIOM_API_KEY }}
+        run: npm run smoke:public
+
+      # The tool-set eval reaches a model through the CLI only.
+      - name: Run the tool-set eval
+        if: inputs.suite == 'toolsets'
+        env:
+          AXIOM_API_BASE_URL: ${{ vars.AXIOM_API_BASE_URL }}
+          AXIOM_API_KEY: ${{ secrets.AXIOM_API_KEY }}
+          AXIOM_EVAL_ARMS: ${{ inputs.arms }}
+          AXIOM_EVAL_REPEATS: ${{ inputs.repeats }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: npm run eval:toolsets
+
       - name: Run the prompt eval
+        if: inputs.suite == 'prompts' || inputs.suite == ''
         env:
           AXIOM_API_BASE_URL: ${{ vars.AXIOM_API_BASE_URL }}
           AXIOM_API_KEY: ${{ secrets.AXIOM_API_KEY }}

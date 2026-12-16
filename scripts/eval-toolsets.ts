@@ -149,7 +149,7 @@ await addUnsupportedTask();
 const PUBLIC_TOOLS = await publicToolNames();
 
 const armNames = (
-  process.env.AXIOM_EVAL_ARMS ?? [...Object.keys(ARMS), PUBLIC_ARM].join(",")
+  process.env.AXIOM_EVAL_ARMS || [...Object.keys(ARMS), PUBLIC_ARM].join(",")
 )
   .split(",")
   .map((name) => name.trim())
