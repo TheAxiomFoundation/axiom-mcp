@@ -58,8 +58,10 @@ try {
 
     const covered = await call("check_coverage", { state });
     expect(`check_coverage ${state}`, covered, "supported");
-    if (list(covered.facts_optional).length + list(covered.facts_needed).length === 0) {
-      failures.push(`check_coverage ${state}: no facts listed`);
+    // The first live run listed none: the catalog's `alias_for: null` was
+    // read as an alias and every fact was dropped.
+    if (list(covered.facts_optional).length === 0) {
+      failures.push(`check_coverage ${state}: no optional facts listed`);
     }
     if (covered.catalog_error) failures.push(`check_coverage ${state}: ${covered.catalog_error}`);
 
@@ -82,15 +84,20 @@ try {
     const explained = await call("explain_calculation", household);
     expect(`explain_calculation ${state}`, explained, "explanation");
 
-    const ruleId = (list(estimate.citations)[0] as { rule_id?: string } | undefined)?.rule_id;
-    if (ruleId) {
-      const rule = await call("look_up_rule", { rule_id: ruleId });
-      expect(`look_up_rule ${ruleId}`, rule, "rule");
+    if (Number(estimate.assumed?.defaults?.count) === 0) {
+      failures.push(`estimate_benefits ${state}: three facts sent, and nothing reported as assumed`);
     }
   }
 
   const search = await call("look_up_rule", { query: "SNAP standard deduction", state: "CO" });
   expect("look_up_rule (search)", search, "rules");
+  const ruleId = (list(search.results)[0] as { id?: string } | undefined)?.id;
+  if (ruleId) {
+    const rule = await call("look_up_rule", { rule_id: ruleId });
+    expect(`look_up_rule ${ruleId}`, rule, "rule");
+  } else {
+    failures.push("look_up_rule (search): no result with an id");
+  }
 
   const texas = await call("estimate_benefits", {
     state: "TX",
