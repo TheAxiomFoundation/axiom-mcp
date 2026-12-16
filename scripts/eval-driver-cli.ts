@@ -53,6 +53,14 @@ export interface CliDriverOptions {
    * smaller server rather than a tool it is refused.
    */
   readonly disallowedTools?: readonly string[];
+  /**
+   * The server to start, when it is not the published one. The tool-set eval
+   * uses this to put a different server, with different tools, in front of
+   * the same model under the same isolation.
+   */
+  readonly serverEntry?: string;
+  /** Extra environment for that server, e.g. where its coverage list is. */
+  readonly serverEnv?: Readonly<Record<string, string>>;
 }
 
 export function createCliDriver(options: CliDriverOptions): PromptDriver {
@@ -140,13 +148,14 @@ function mcpConfig(options: CliDriverOptions): string {
     mcpServers: {
       [MCP_SERVER_NAME]: {
         command: process.execPath,
-        args: [TSX_BIN, SERVER_ENTRY],
+        args: [TSX_BIN, options.serverEntry ?? SERVER_ENTRY],
         env: {
           AXIOM_API_BASE_URL: options.baseUrl,
           AXIOM_API_KEY: options.apiKey,
           ...(options.timeoutMs
             ? { AXIOM_API_TIMEOUT_MS: options.timeoutMs }
-            : {})
+            : {}),
+          ...options.serverEnv
         }
       }
     }

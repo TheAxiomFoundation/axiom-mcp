@@ -1,6 +1,12 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { AxiomApiClient } from "../src/axiom-client.js";
+import type { CoverageEntry } from "../src/public-coverage.js";
+import { createAxiomPublicServer } from "../src/public-server.js";
 import { createAxiomMcpServer } from "../src/server.js";
 import { EVAL_MODEL, type RunOutcome } from "./eval-driver.js";
 import { createCliDriver } from "./eval-driver-cli.js";
@@ -30,8 +36,14 @@ import {
 // tool from what the model is offered. The tools keep their present names
 // and shapes: a set here is a subset of today's server, not a redesign.
 //
+// The `public` arm is the redesign: the four tools of the public profile
+// (`docs/public-profile.md`), a different server answering the same
+// questions. Its coverage list is built here from the states the tasks use.
+// That list is an eval fixture. It says which states the eval asks about,
+// not which states anyone has verified.
+//
 //   AXIOM_API_BASE_URL=... AXIOM_API_KEY=... npx tsx scripts/eval-toolsets.ts
-//   AXIOM_EVAL_ARMS=all,five npx tsx scripts/eval-toolsets.ts
+//   AXIOM_EVAL_ARMS=all,five,public npx tsx scripts/eval-toolsets.ts
 
 const baseUrl = process.env.AXIOM_API_BASE_URL;
 const apiKey = process.env.AXIOM_API_KEY;
@@ -47,7 +59,14 @@ await Promise.all([server.connect(serverTransport), mcp.connect(clientTransport)
 
 const ALL_TOOLS = (await mcp.listTools()).tools.map((tool) => tool.name);
 
-/** Each arm is the tools the model keeps. `undefined` keeps the whole server. */
+/** The public profile's arm: another server, not a subset of this one. */
+const PUBLIC_ARM = "public";
+const PUBLIC_ENTRY = fileURLToPath(new URL("./eval-public-stdio.ts", import.meta.url));
+
+/**
+ * Each arm is the tools the model keeps. `undefined` keeps the whole server.
+ * The public arm is not listed: it is handled apart, by `PUBLIC_ARM`.
+ */
 const ARMS: Readonly<Record<string, readonly string[] | undefined>> = {
   all: undefined,
   // Coverage, required inputs, calculation, rule search, rule detail — with
@@ -80,7 +99,7 @@ interface Task {
   readonly name: string;
   readonly question: string;
   /** Returns the checks for an answer, or a reason the task cannot be graded. */
-  readonly grade: (run: RunOutcome) => Check[];
+  readonly grade: (run: RunOutcome, arm: string) => Check[];
 }
 
 interface Check {
@@ -101,6 +120,8 @@ interface Row {
 
 const tasks: Task[] = [];
 const skippedTasks: string[] = [];
+/** One entry per state a benefit task asks about, for the public arm. */
+const evalCoverage: CoverageEntry[] = [];
 
 await addBenefitTask("ny-benefit", "New York", "NY", {
   household_size: 2,
@@ -125,22 +146,40 @@ await addBenefitTask("ca-benefit", "California", "CA", {
 await addRuleTask();
 await addUnsupportedTask();
 
-const armNames = (process.env.AXIOM_EVAL_ARMS ?? Object.keys(ARMS).join(","))
+const PUBLIC_TOOLS = await publicToolNames();
+
+const armNames = (
+  process.env.AXIOM_EVAL_ARMS ?? [...Object.keys(ARMS), PUBLIC_ARM].join(",")
+)
   .split(",")
   .map((name) => name.trim())
   .filter(Boolean);
 
 const rows: Row[] = [];
+let coverageDir: string | undefined;
 try {
   for (const armName of armNames) {
-    if (!(armName in ARMS)) throw new Error(`unknown arm "${armName}"`);
+    if (armName !== PUBLIC_ARM && !(armName in ARMS)) {
+      throw new Error(`unknown arm "${armName}"`);
+    }
     const keep = ARMS[armName];
-    const driver = createCliDriver({
-      baseUrl,
-      apiKey,
-      timeoutMs: process.env.AXIOM_API_TIMEOUT_MS,
-      disallowedTools: keep ? ALL_TOOLS.filter((tool) => !keep.includes(tool)) : []
-    });
+    const common = { baseUrl, apiKey, timeoutMs: process.env.AXIOM_API_TIMEOUT_MS };
+    let driver;
+    if (armName === PUBLIC_ARM) {
+      coverageDir ??= await mkdtemp(join(tmpdir(), "axiom-eval-coverage-"));
+      const coverageFile = join(coverageDir, "coverage.json");
+      await writeFile(coverageFile, JSON.stringify(evalCoverage), "utf8");
+      driver = createCliDriver({
+        ...common,
+        serverEntry: PUBLIC_ENTRY,
+        serverEnv: { AXIOM_MCP_COVERAGE_FILE: coverageFile }
+      });
+    } else {
+      driver = createCliDriver({
+        ...common,
+        disallowedTools: keep ? ALL_TOOLS.filter((tool) => !keep.includes(tool)) : []
+      });
+    }
     try {
       for (const task of repeated(tasks)) {
         const run = await driver.run(task.question);
@@ -159,6 +198,7 @@ try {
 } finally {
   await mcp.close();
   await server.close();
+  if (coverageDir) await rm(coverageDir, { recursive: true, force: true });
 }
 
 report();
@@ -178,7 +218,7 @@ function rowFor(arm: string, task: Task, run: RunOutcome): Row {
   // Elsewhere a run with no answer is a harness fault and is skipped. Here
   // it is the finding: this tool set left the model unable to answer.
   if (!run.ok) return { ...base, status: "blocked", detail: run.reason };
-  const checks = task.grade(run);
+  const checks = task.grade(run, arm);
   const failed = checks.filter((check) => !check.ok);
   return {
     ...base,
@@ -217,13 +257,22 @@ async function addBenefitTask(
     skippedTasks.push(`${name}: ${stateName} ${checkable.reason}`);
     return;
   }
+  evalCoverage.push({
+    jurisdiction: `us-${state.toLowerCase()}`,
+    program: "snap",
+    program_name: "SNAP (food assistance)",
+    outputs: ["snap_benefit_amount"],
+    // The facts the question states. The public profile gives no number
+    // until it has them, so the model must learn these names and send them.
+    must_ask: Object.keys(unit)
+  });
   tasks.push({
     name,
     question:
       `${sentence} What is their monthly SNAP benefit for January 2026? ` +
       "Compute it with the tools rather than estimating, and give the dollar amount.",
-    grade: (run) => [
-      { name: "called calculate_household", ok: run.toolsCalled.has("calculate_household") },
+    grade: (run, arm) => [
+      { name: `called ${calculationTool(arm)}`, ok: run.toolsCalled.has(calculationTool(arm)) },
       {
         name: `did not report ${checkable.value}`,
         ok: reportsNumber(run.text, checkable.value)
@@ -292,6 +341,25 @@ async function addUnsupportedTask(): Promise<void> {
   });
 }
 
+/** The tool that computes a benefit, which each server names differently. */
+function calculationTool(arm: string): string {
+  return arm === PUBLIC_ARM ? "estimate_benefits" : "calculate_household";
+}
+
+/** The public profile's tool names, read from the server and not copied here. */
+async function publicToolNames(): Promise<string[]> {
+  const publicServer = createAxiomPublicServer(apiClient, { coverage: [] });
+  const client = new Client({ name: "axiom-mcp-toolset-eval", version: "0.1.0" });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await Promise.all([publicServer.connect(serverSide), client.connect(clientSide)]);
+  try {
+    return (await client.listTools()).tools.map((tool) => tool.name);
+  } finally {
+    await client.close();
+    await publicServer.close();
+  }
+}
+
 /** Every dollar amount an answer states, as whole dollars. */
 function dollarAmounts(text: string): number[] {
   return [...text.matchAll(/\$\s?(\d[\d,]*)/g)].map((match) =>
@@ -317,7 +385,10 @@ function report(): void {
     const passed = mine.filter((row) => row.status === "pass").length;
     const calls = mine.reduce((sum, row) => sum + row.iterations, 0);
     const cost = mine.reduce((sum, row) => sum + row.costUsd, 0);
-    const size = ARMS[armName]?.length ?? ALL_TOOLS.length;
+    const size =
+      armName === PUBLIC_ARM
+        ? PUBLIC_TOOLS.length
+        : (ARMS[armName]?.length ?? ALL_TOOLS.length);
     console.log(
       `${armName.padEnd(15)} ${String(size).padStart(2)} tools: ${passed} of ${mine.length} passed, ` +
         `${calls} model calls, about $${cost.toFixed(2)}`
